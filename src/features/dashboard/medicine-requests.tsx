@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Loader2, PackagePlus, Plus, Send, Store, Truck } from "lucide-react";
+import {
+  Check,
+  Loader2,
+  PackagePlus,
+  Plus,
+  Send,
+  Store,
+  Truck,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
   collectMedicineOrder,
@@ -26,7 +34,15 @@ const fieldClass =
  * reviews requests here, approves them, and sends the approved order to a
  * medicine vendor.
  */
-export function MedicineRequestsPanel({ ctx }: { ctx: StaffContext }) {
+export function MedicineRequestsPanel({
+  ctx,
+  focusMedicineId,
+  focusToken,
+}: {
+  ctx: StaffContext;
+  focusMedicineId?: string;
+  focusToken?: number;
+}) {
   const [rows, setRows] = useState<MedicineRequestRow[] | null>(null);
   const [medicines, setMedicines] = useState<MedicineCatalogEntry[]>([]);
   const [vendors, setVendors] = useState<MedicineVendor[]>([]);
@@ -79,6 +95,14 @@ export function MedicineRequestsPanel({ ctx }: { ctx: StaffContext }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Deep link from the catalog's "Stock up" button: select the medicine and
+  // open the order form so it is ready to send to a vendor.
+  useEffect(() => {
+    if (!focusMedicineId) return;
+    setMedicineId(focusMedicineId);
+    setOpen(true);
+  }, [focusMedicineId, focusToken]);
 
   function medicineName(id: string) {
     const medicine = medicines.find((row) => row.id === id);
@@ -221,7 +245,7 @@ export function MedicineRequestsPanel({ ctx }: { ctx: StaffContext }) {
 
   async function review(
     row: MedicineRequestRow,
-    status: "declined" | "fulfilled",
+    status: "approved" | "declined" | "fulfilled",
   ) {
     setBusyId(row.id);
     try {
@@ -230,7 +254,9 @@ export function MedicineRequestsPanel({ ctx }: { ctx: StaffContext }) {
       toast.success(
         status === "declined"
           ? "Request declined"
-          : "Request marked as fulfilled",
+          : status === "approved"
+            ? "Request approved — send it to a vendor when you are ready"
+            : "Request marked as fulfilled",
       );
     } catch (cause) {
       toast.error(
@@ -526,6 +552,15 @@ export function MedicineRequestsPanel({ ctx }: { ctx: StaffContext }) {
                 )}
                 {isAdmin && row.status === "pending" && (
                   <>
+                    <button
+                      type="button"
+                      disabled={busyId !== null}
+                      onClick={() => void review(row, "approved")}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-input px-2.5 text-xs font-medium text-foreground hover:bg-accent disabled:opacity-50"
+                    >
+                      <Check className="size-3.5" />
+                      {busyId === row.id ? "Saving…" : "Approve"}
+                    </button>
                     <button
                       type="button"
                       disabled={busyId !== null || vendors.length === 0}

@@ -2609,6 +2609,64 @@ export type Database = {
         Relationships: [];
       };
 
+      patient_hospital_records: {
+        Row: {
+          id: string;
+          patient_id: string;
+          hospital_tenant_id: string | null;
+          hospital_name: string;
+          record_type: string;
+          title: string;
+          summary: string | null;
+          recorded_on: string | null;
+          provided_by: string;
+          file_path: string | null;
+          file_name: string | null;
+          mime_type: string | null;
+          file_size: number | null;
+          created_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          patient_id: string;
+          hospital_tenant_id?: string | null;
+          hospital_name: string;
+          record_type?: string;
+          title: string;
+          summary?: string | null;
+          recorded_on?: string | null;
+          provided_by?: string;
+          file_path?: string | null;
+          file_name?: string | null;
+          mime_type?: string | null;
+          file_size?: number | null;
+          created_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          patient_id?: string;
+          hospital_tenant_id?: string | null;
+          hospital_name?: string;
+          record_type?: string;
+          title?: string;
+          summary?: string | null;
+          recorded_on?: string | null;
+          provided_by?: string;
+          file_path?: string | null;
+          file_name?: string | null;
+          mime_type?: string | null;
+          file_size?: number | null;
+          created_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+
       patient_portal_access: {
         Row: {
           created_at: string;
@@ -5128,6 +5186,10 @@ export type Database = {
           last_slot: string | null;
           provider_id: string;
         }[];
+      };
+      patient_hospital_name: {
+        Args: Record<PropertyKey, never>;
+        Returns: string;
       };
       patient_appointments: {
         Args: Record<PropertyKey, never>;

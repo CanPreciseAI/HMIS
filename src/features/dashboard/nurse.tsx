@@ -31,6 +31,11 @@ const NAV: NavItem[] = [
     href: "/dashboard/handoff-notes",
     icon: NotebookPen,
   },
+  {
+    label: "Medicine",
+    href: "/dashboard/nurse-medicine",
+    icon: Pill,
+  },
   { label: "Billing", href: "/dashboard/service-charges", icon: Receipt },
 ];
 

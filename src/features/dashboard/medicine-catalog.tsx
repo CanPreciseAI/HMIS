@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -16,6 +17,7 @@ import {
   Plus,
   Search,
   Trash2,
+  Truck,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -644,9 +646,13 @@ export function MedicineCatalogManagement({
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [materials, setMaterials] = useState<LowStockMaterial[]>([]);
   const [materialsError, setMaterialsError] = useState<string | null>(null);
-  const [view, setView] = useState<"all" | "requests" | "catalog" | "lab">(
-    "all",
-  );
+  const [view, setView] = useState<
+    "all" | "requests" | "catalog" | "lab" | "stock"
+  >("all");
+  const [requestFocusMedicineId, setRequestFocusMedicineId] = useState("");
+  const [requestFocusToken, setRequestFocusToken] = useState(0);
+  const stockUpRef = useRef<HTMLDivElement | null>(null);
+  const requestsRef = useRef<HTMLDivElement | null>(null);
   const [mappingEditorEntry, setMappingEditorEntry] =
     useState<MedicineCatalogEntry | null>(null);
   const [stockEditorEntry, setStockEditorEntry] =
@@ -705,6 +711,22 @@ export function MedicineCatalogManagement({
   useEffect(() => {
     void refreshInventoryData();
   }, [refreshInventoryData]);
+
+  // Bring the stock-up or vendor-request section into view when it is opened.
+  useEffect(() => {
+    if (view === "stock") {
+      stockUpRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+    if (view === "requests") {
+      requestsRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }, [view, requestFocusToken]);
 
   // Keep the catalog current when another actor prescribes, dispenses, raises
   // an invoice item or adjusts stock balances.
@@ -825,6 +847,43 @@ export function MedicineCatalogManagement({
     );
   }
   const tenantId = ctx.tenantId;
+
+  function openStockUp(entry: MedicineCatalogEntry) {
+    setStockEditorEntry(entry);
+    setView("stock");
+  }
+
+  // A low-stock medicine is reordered through a vendor: open the request form
+  // with that medicine selected. Stock only enters inventory once the hospital
+  // records the collection from the vendor.
+  function requestFromVendor(medicineId: string) {
+    const entry = entries.find((row) => row.id === medicineId);
+    if (!entry) return;
+    setRequestFocusMedicineId(entry.id);
+    setRequestFocusToken((current) => current + 1);
+    setView("requests");
+  }
+
+  // The catalog's Status column follows the live balance: an active medicine
+  // that is mapped to inventory shows Low (or Out of stock) as soon as it drops
+  // to the reorder threshold.
+  function medicineStockStatus(entry: MedicineCatalogEntry) {
+    if (entry.status !== "active") return entry.status;
+    const stock = stockByMedicine.get(entry.id);
+    if (!stock?.isMapped) return entry.status;
+    if (stock.projectedAvailable <= 0) return "out_of_stock";
+    if (stock.projectedAvailable <= LOW_STOCK_THRESHOLD) return "low";
+    return entry.status;
+  }
+
+  // Low and out-of-stock medicines are replenished through a vendor order, so
+  // the catalog row opens the request form instead of adding stock by hand.
+  function medicineNeedsVendor(entry: MedicineCatalogEntry) {
+    if (entry.status !== "active") return false;
+    const stock = stockByMedicine.get(entry.id);
+    if (!stock?.isMapped) return false;
+    return stock.projectedAvailable <= LOW_STOCK_THRESHOLD;
+  }
 
   function resetForm() {
     setEditing(null);
@@ -1010,12 +1069,17 @@ export function MedicineCatalogManagement({
             <span className="sr-only">Show catalog section</span>
             <select
               value={view}
-              onChange={(event) =>
-                setView(event.currentTarget.value as typeof view)
-              }
+              onChange={(event) => {
+                const next = event.currentTarget.value as typeof view;
+                if (next === "stock" && !stockEditorEntry) {
+                  setStockEditorEntry(entries[0] ?? null);
+                }
+                setView(next);
+              }}
               className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-64"
             >
               <option value="all">Select all — every section</option>
+              <option value="stock">Stock up — receive stock</option>
               <option value="requests">Medicine requests</option>
               <option value="catalog">Medicine catalog</option>
               <option value="lab">Laboratory catalog</option>
@@ -1024,17 +1088,24 @@ export function MedicineCatalogManagement({
         </div>
       </section>
 
-      {(view === "all" || view === "catalog") && (
+      {(view === "all" || view === "catalog" || view === "stock") && (
         <LowStockPanel
           medicines={lowStockMedicines}
           materials={materials}
           loading={inventoryLoading}
           error={materialsError ?? inventoryError}
+          onRequestVendor={requestFromVendor}
         />
       )}
 
       {(view === "all" || view === "requests") && (
-        <MedicineRequestsPanel ctx={ctx} />
+        <div ref={requestsRef}>
+          <MedicineRequestsPanel
+            ctx={ctx}
+            focusMedicineId={requestFocusMedicineId}
+            focusToken={requestFocusToken}
+          />
+        </div>
       )}
       {(view === "all" || view === "catalog") && (
         <Panel
@@ -1182,7 +1253,7 @@ export function MedicineCatalogManagement({
                           {entry.dosage_form}
                         </p>
                       </div>
-                      <StatusPill status={entry.status} />
+                      <StatusPill status={medicineStockStatus(entry)} />
                     </div>
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                       <MedicineStockFigures
@@ -1190,14 +1261,37 @@ export function MedicineCatalogManagement({
                         loading={inventoryLoading}
                         error={Boolean(inventoryError)}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setStockEditorEntry(entry)}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <Package className="size-3.5" />
-                        Add stock
-                      </button>
+                      {medicineNeedsVendor(entry) ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => requestFromVendor(entry.id)}
+                            title={`Request ${entry.name} from a medicine vendor`}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Truck className="size-3.5" />
+                            Request from vendor
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openStockUp(entry)}
+                            title="Receive stock from another source, such as a transfer, donation or return"
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-input px-2.5 text-xs font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Package className="size-3.5" />
+                            Receive stock
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openStockUp(entry)}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <Package className="size-3.5" />
+                          Add stock
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={inventoryLoading}
@@ -1288,17 +1382,38 @@ export function MedicineCatalogManagement({
                           />
                         </td>
                         <td className="py-3 pr-4">
-                          <StatusPill status={entry.status} />
+                          <StatusPill status={medicineStockStatus(entry)} />
                         </td>
                         <td className="py-3 text-right">
                           <div className="inline-flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setStockEditorEntry(entry)}
-                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
-                            >
-                              <Package className="size-3.5" /> Stock
-                            </button>
+                            {medicineNeedsVendor(entry) ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => requestFromVendor(entry.id)}
+                                  title={`Request ${entry.name} from a medicine vendor`}
+                                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+                                >
+                                  <Truck className="size-3.5" /> Request vendor
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openStockUp(entry)}
+                                  title="Receive stock from another source, such as a transfer, donation or return"
+                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-input px-2.5 text-xs font-medium text-foreground hover:bg-accent"
+                                >
+                                  <Package className="size-3.5" /> Receive
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openStockUp(entry)}
+                                className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+                              >
+                                <Package className="size-3.5" /> Stock up
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={inventoryLoading}
@@ -1367,14 +1482,48 @@ export function MedicineCatalogManagement({
           onSave={saveInventoryMapping}
         />
       )}
-      {stockEditorEntry && ctx.tenantId && ctx.facilityId && (
-        <MedicineStockDialog
-          medicine={stockEditorEntry}
-          tenantId={ctx.tenantId}
-          facilityId={ctx.facilityId}
-          onClose={() => setStockEditorEntry(null)}
-          onSaved={() => void refreshInventoryData(false)}
-        />
+      {view === "stock" && (
+        <div ref={stockUpRef} className="space-y-5">
+          {stockEditorEntry && ctx.facilityId ? (
+            <MedicineStockDialog
+              medicine={stockEditorEntry}
+              tenantId={tenantId}
+              facilityId={ctx.facilityId}
+              onClose={() => {
+                setStockEditorEntry(null);
+                setView("catalog");
+              }}
+              onSaved={() => void refreshInventoryData(false)}
+            />
+          ) : (
+            <Panel
+              title="Stock up"
+              subtitle="Pick the medicine you are receiving or ordering stock for."
+            >
+              <label className="block max-w-md text-xs font-medium text-foreground">
+                Medicine
+                <select
+                  value=""
+                  onChange={(event) => {
+                    const entry = entries.find(
+                      (row) => row.id === event.currentTarget.value,
+                    );
+                    if (entry) openStockUp(entry);
+                  }}
+                  className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm font-normal text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <option value="">Choose a medicine</option>
+                  {entries.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.name} · {entry.strength} · {entry.dosage_form}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </Panel>
+          )}
+          <MedicineRequestsPanel ctx={ctx} />
+        </div>
       )}
       {deleteEntry && (
         <RemoveMedicineDialog
@@ -1561,7 +1710,9 @@ function MedicineStockDialog({
         <p className="mt-3 rounded-lg bg-muted/50 p-3 text-xs leading-relaxed text-muted-foreground">
           Received stock is recorded against an inventory item, batch and
           location. The stock left on the catalog is on-hand quantity minus
-          reservations, multiplied by the medicine units per item unit.
+          reservations, multiplied by the medicine units per item unit. Use this
+          for stock from another source, such as a transfer, donation or return;
+          vendor orders are requested from the medicine requests section.
         </p>
 
         {loadError && (
@@ -1722,6 +1873,7 @@ function LowStockPanel({
   materials,
   loading,
   error,
+  onRequestVendor,
 }: {
   medicines: {
     medicineId: string;
@@ -1732,6 +1884,7 @@ function LowStockPanel({
   materials: LowStockMaterial[];
   loading: boolean;
   error: string | null;
+  onRequestVendor: (medicineId: string) => void;
 }) {
   const alerts = medicines.length + materials.length;
   return (
@@ -1787,17 +1940,28 @@ function LowStockPanel({
                         {row.code}
                       </p>
                     </div>
-                    <span
-                      className={`shrink-0 rounded-md px-2 py-1 text-xs font-semibold ${
-                        row.available <= 0
-                          ? "bg-destructive/10 text-destructive"
-                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                      }`}
-                    >
-                      {row.available <= 0
-                        ? "Out of stock"
-                        : `${formatQuantity(row.available)} left`}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span
+                        className={`rounded-md px-2 py-1 text-xs font-semibold ${
+                          row.available <= 0
+                            ? "bg-destructive/10 text-destructive"
+                            : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                        }`}
+                      >
+                        {row.available <= 0
+                          ? "Out of stock"
+                          : `${formatQuantity(row.available)} left`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onRequestVendor(row.medicineId)}
+                        title={`Request ${row.name} from a medicine vendor`}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Truck className="size-3.5" aria-hidden="true" />
+                        Request from vendor
+                      </button>
+                    </div>
                   </li>
                 ))}
               </ul>

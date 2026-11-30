@@ -85,6 +85,8 @@ const STATUS_TONES: Record<string, string> = {
   surgery: "bg-rose-50 text-rose-700 ring-rose-200",
   procedure: "bg-violet-50 text-violet-700 ring-violet-200",
   active: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  low: "bg-amber-50 text-amber-700 ring-amber-200",
+  out_of_stock: "bg-rose-50 text-rose-700 ring-rose-200",
   expired: "bg-muted text-muted-foreground ring-border",
   submitted: "bg-amber-50 text-amber-700 ring-amber-200",
   pending: "bg-amber-50 text-amber-700 ring-amber-200",

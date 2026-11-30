@@ -34,11 +34,13 @@ import {
   ROLE_LABELS,
   greeting,
   loadAdminData,
+  loadDepartmentStaffData,
   loadDoctorData,
   loadFacilityInvoices,
   loadHospitalAdminRequests,
   loadPlatformHospitalRecords,
   loadPlatformStaffRecords,
+  loadPatientFlowSectionData,
   loadLabTechnicianData,
   createChargeCatalogEntry,
   loadAdminNotifications,
@@ -55,12 +57,14 @@ import {
   formatDate,
   money,
   type AdminData,
+  type DepartmentStaffSectionData,
   type ApprovalRow,
   type DoctorData,
   type InsuranceData,
   type HospitalAdminRequestRow,
   type PlatformHospitalRecord,
   type PlatformStaffRecord,
+  type PatientFlowSectionData,
   type InvoiceRow,
   type AdminNotification,
   type InvoiceChargeOption,
@@ -100,6 +104,7 @@ import { DepartmentStaffManagement } from "@/features/dashboard/departments";
 import { WardCapacityManagement } from "@/features/dashboard/ward-capacity";
 import { WardVisualizationPanel } from "@/features/dashboard/ward-map";
 import { PatientHealthRecords } from "@/features/dashboard/health-records";
+import { NurseMedicineSection } from "@/features/dashboard/nurse-medicine";
 import {
   LabResultsReviewPanel,
   SampleQueuePanel,
@@ -163,6 +168,7 @@ type Section =
   | "prescription-history"
   | "care-queue"
   | "handoff-notes"
+  | "nurse-medicine"
   | "sample-queue"
   | "lab-results"
   | "prescription-queue"
@@ -319,6 +325,12 @@ const SECTION_DETAILS: Record<
     role: ["nurse"],
     title: "Handoff notes",
     subtitle: "Latest clinical notes available for unit handover.",
+  },
+  "nurse-medicine": {
+    role: ["nurse"],
+    title: "Medicine",
+    subtitle:
+      "Request low-stock medicines for your wards — the hospital administrator approves each one.",
   },
   "sample-queue": {
     role: ["lab_technician"],
@@ -478,6 +490,11 @@ const NAV: Record<StaffContext["role"], NavItem[]> = {
       label: "Handoff notes",
       href: "/dashboard/handoff-notes",
       icon: NotebookPen,
+    },
+    {
+      label: "Medicine",
+      href: "/dashboard/nurse-medicine",
+      icon: Pill,
     },
     { label: "Billing", href: "/dashboard/service-charges", icon: Receipt },
   ],
@@ -678,9 +695,15 @@ async function loadHospitalAdminSectionData(
   context: StaffContext,
   section: Section,
 ): Promise<
-  AdminData | Pick<AdminData, "approvals" | "pendingApprovals"> | InvoiceRow[]
+  | AdminData
+  | Pick<AdminData, "approvals" | "pendingApprovals">
+  | DepartmentStaffSectionData
+  | PatientFlowSectionData
+  | InvoiceRow[]
 > {
   if (section === "billing") return loadFacilityInvoices(context);
+  if (section === "departments") return loadDepartmentStaffData(context);
+  if (section === "patient-flow") return loadPatientFlowSectionData(context);
   if (section !== "staff-approvals") return loadAdminData(context);
   if (!context.tenantId) {
     throw new Error("Your hospital workspace is missing its hospital ID.");
@@ -697,6 +720,7 @@ function DashboardSectionPage() {
   const [data, setData] = useState<
     | AdminData
     | Pick<AdminData, "approvals" | "pendingApprovals">
+    | DepartmentStaffSectionData
     | DoctorData
     | NurseData
     | LabTechnicianData
@@ -709,9 +733,11 @@ function DashboardSectionPage() {
     | InvoiceRow[]
     | WardBedsSectionData
     | WardSectionData
+    | PatientFlowSectionData
     | InsuranceData
     | VendorSectionData
     | { healthRecords: true }
+    | { nurseMedicine: true }
     | null
   >(null);
   const [error, setError] = useState<string | null>(null);
@@ -756,9 +782,10 @@ function DashboardSectionPage() {
                 ? await loadFacilityInvoices(staffContext)
                 : rawSection === "ward-capacity" &&
                     staffContext.role !== "admin"
-                  ? staffContext.role === "hospital_admin"
-                    ? await loadAdminData(staffContext)
-                    : await loadWardSectionData(staffContext)
+                  ? // The ward map only shows wards, beds, the patients in them
+                    // and who is caring for them; load just that board instead of
+                    // the whole administrator bundle.
+                    await loadWardSectionData(staffContext)
                   : staffContext.role === "admin"
                     ? rawSection === "hospital-admin-approvals"
                       ? await loadHospitalAdminRequests()
@@ -785,7 +812,9 @@ function DashboardSectionPage() {
                         : staffContext.role === "nurse"
                           ? rawSection === "invoices"
                             ? await loadFacilityInvoices(staffContext)
-                            : await loadNurseData(staffContext)
+                            : rawSection === "nurse-medicine"
+                              ? { nurseMedicine: true as const }
+                              : await loadNurseData(staffContext)
                           : staffContext.role === "lab_technician"
                             ? rawSection === "invoices"
                               ? await loadFacilityInvoices(staffContext)
@@ -1198,6 +1227,7 @@ function SectionContent({
   data:
     | AdminData
     | Pick<AdminData, "approvals" | "pendingApprovals">
+    | DepartmentStaffSectionData
     | DoctorData
     | NurseData
     | LabTechnicianData
@@ -1210,9 +1240,11 @@ function SectionContent({
     | InvoiceRow[]
     | WardBedsSectionData
     | WardSectionData
+    | PatientFlowSectionData
     | InsuranceData
     | VendorSectionData
-    | { healthRecords: true };
+    | { healthRecords: true }
+    | { nurseMedicine: true };
   ctx: StaffContext;
   reviewingHospitalRequest: string | null;
   onHospitalRequestReview: (id: string, approved: boolean) => void;
@@ -1220,6 +1252,9 @@ function SectionContent({
 }) {
   if (section === "health-records") {
     return <PatientHealthRecords ctx={ctx} />;
+  }
+  if (section === "nurse-medicine") {
+    return <NurseMedicineSection ctx={ctx} />;
   }
   if (section === "medical-vendors") {
     return <MedicalVendorsPanel ctx={ctx} />;

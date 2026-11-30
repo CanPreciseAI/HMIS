@@ -1,14 +1,21 @@
-import { useEffect, useState } from "react";
-import { ChevronDown, History, Loader2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Archive, ChevronDown, FileText, History, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   formatDate,
   loadPatientClinicalHistory,
+  loadPatientHospitalRecords,
   updateMyPatientEncounterStatus,
   type DoctorEncounterStatus,
   type PatientClinicalHistory,
+  type PatientHospitalRecordRow,
   type StaffContext,
 } from "./data";
+import { getPatientHealthDocumentUrl } from "./health-records-data";
+import {
+  PatientArchiveComposer,
+  type ArchivePrefill,
+} from "./patient-archive-composer";
 import { EmptyState, Panel, StatusPill } from "./ui";
 
 export type YourPatientRow = {
@@ -19,6 +26,85 @@ export type YourPatientRow = {
   detail: string;
   status: string;
 };
+
+const PREFILL_TYPE_LABELS: Record<string, string> = {
+  discharge_summary: "Discharge summary",
+  diagnosis: "Diagnosis",
+  other: "Hospital record",
+};
+
+/**
+ * Suggests the archive entry for a discharge: the latest encounter decides the
+ * record type, and the latest diagnosis gives the subject and the summary. The
+ * clinician can still change every field before filing.
+ */
+function buildArchivePrefill(
+  history: PatientClinicalHistory | null,
+): ArchivePrefill | null {
+  if (!history) return null;
+  // Events are newest first, but that includes appointments still in the
+  // future: the latest encounter is the newest visit or admission that has
+  // already happened. A past appointment is only a fallback.
+  const now = Date.now();
+  const sameOrEarlier = (at: string) => new Date(at).getTime() <= now;
+  const encounter =
+    history.events.find(
+      (event) => event.kind !== "appointment" && sameOrEarlier(event.at),
+    ) ??
+    history.events.find((event) => sameOrEarlier(event.at)) ??
+    history.events[0] ??
+    null;
+  const diagnosis = history.diagnoses[0] ?? null;
+  if (!encounter && !diagnosis) return null;
+
+  const recordType =
+    encounter?.kind === "admission" ||
+    /inpatient|emergency/i.test(encounter?.title ?? "")
+      ? "discharge_summary"
+      : encounter?.kind === "visit" || diagnosis
+        ? "diagnosis"
+        : "other";
+  const subject =
+    diagnosis?.description?.trim() || encounter?.title || "Hospital visit";
+
+  const parts: string[] = [];
+  if (diagnosis) {
+    const meta = [diagnosis.code, diagnosis.type.replaceAll("_", " ")]
+      .filter(Boolean)
+      .join(", ");
+    parts.push(
+      `Diagnosis: ${diagnosis.description}${meta ? ` (${meta})` : ""}.`,
+    );
+  }
+  if (encounter) {
+    parts.push(
+      `Encounter: ${encounter.title} on ${formatDate(encounter.at)}${
+        encounter.detail ? ` — ${encounter.detail}` : ""
+      }.`,
+    );
+  }
+
+  return {
+    recordType,
+    title:
+      `${PREFILL_TYPE_LABELS[recordType] ?? "Hospital record"} - ${subject}`.slice(
+        0,
+        200,
+      ),
+    // The care happened on the encounter date, not on the day of filing. Only
+    // a past encounter is selected above, so this stays within the input's max.
+    recordedOn: encounter ? localInputDate(encounter.at) : null,
+    summary: parts.join(" ").slice(0, 1000),
+  };
+}
+
+/** YYYY-MM-DD for a date input, in the browser's local time. */
+function localInputDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const offset = date.getTimezoneOffset() * 60_000;
+  return new Date(date.getTime() - offset).toISOString().slice(0, 10);
+}
 
 function ageLabel(dateOfBirth: string | null) {
   if (!dateOfBirth) return null;
@@ -200,6 +286,10 @@ export function PatientHistoryDetails({
   const [history, setHistory] = useState<PatientClinicalHistory | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [hospitalRecords, setHospitalRecords] = useState<
+    PatientHospitalRecordRow[]
+  >([]);
+  const [recordsError, setRecordsError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -226,7 +316,54 @@ export function PatientHistoryDetails({
     };
   }, [ctx, patientId]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setRecordsError("");
+    void loadPatientHospitalRecords(patientId)
+      .then((rows) => {
+        if (!cancelled) setHospitalRecords(rows);
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+        setHospitalRecords([]);
+        setRecordsError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load records from earlier hospitals.",
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [patientId]);
+
+  async function refreshHospitalRecords() {
+    try {
+      const rows = await loadPatientHospitalRecords(patientId);
+      setHospitalRecords(rows);
+      setRecordsError("");
+    } catch (cause) {
+      setRecordsError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not load records from earlier hospitals.",
+      );
+    }
+  }
+
+  async function openArchiveFile(filePath: string) {
+    try {
+      const url = await getPatientHealthDocumentUrl(filePath);
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch (cause) {
+      toast.error(
+        cause instanceof Error ? cause.message : "Could not open that file.",
+      );
+    }
+  }
+
   const age = history ? ageLabel(history.patient.dateOfBirth) : null;
+  const archivePrefill = useMemo(() => buildArchivePrefill(history), [history]);
 
   return (
     <div className="rounded-xl border border-border bg-muted/20 p-3 sm:p-4">
@@ -411,6 +548,80 @@ export function PatientHistoryDetails({
                 </ul>
               )}
             </div>
+          </div>
+
+          <div className="mt-4">
+            <SectionHeading
+              title="Hospital-record archive"
+              count={hospitalRecords.length}
+            />
+            <PatientArchiveComposer
+              patientId={patientId}
+              tenantId={ctx.tenantId}
+              hospitalName={ctx.tenantName ?? ctx.facilityName ?? "Hospital"}
+              onSaved={refreshHospitalRecords}
+              prefill={archivePrefill}
+            />
+            {recordsError && (
+              <p role="alert" className="text-sm text-destructive">
+                {recordsError}
+              </p>
+            )}
+            {hospitalRecords.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">
+                No records have been archived for this patient yet.
+              </p>
+            ) : (
+              <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+                {hospitalRecords.map((row) => {
+                  const filePath = row.filePath;
+                  return (
+                    <li
+                      key={row.id}
+                      className="flex items-start justify-between gap-3 px-3 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground">
+                          {row.title}
+                        </p>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                          <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                            <Archive className="size-3" aria-hidden="true" />
+                            {row.hospitalName}
+                          </span>
+                          <span>
+                            ·
+                            {row.recordedOn
+                              ? ` ${formatDate(row.recordedOn)}`
+                              : " Date not recorded"}
+                          </span>
+                          <span>
+                            ·
+                            {row.providedBy === "patient"
+                              ? " Added by the patient"
+                              : " Provided by the hospital"}
+                          </span>
+                        </p>
+                        {row.summary ? (
+                          <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                            {row.summary}
+                          </p>
+                        ) : null}
+                      </div>
+                      {filePath ? (
+                        <button
+                          type="button"
+                          onClick={() => void openArchiveFile(filePath)}
+                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-input px-2.5 text-xs font-medium text-foreground hover:bg-accent"
+                        >
+                          <FileText className="size-3.5" /> Open
+                        </button>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </>
       )}

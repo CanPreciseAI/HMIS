@@ -772,7 +772,7 @@ export async function createMedicineVendorOrder(
 export async function reviewMedicineRequest(
   ctx: StaffContext,
   requestId: string,
-  status: "declined" | "fulfilled",
+  status: "approved" | "declined" | "fulfilled",
 ): Promise<void> {
   if (!ctx.tenantId) {
     throw new Error("Your workspace is missing its hospital.");
@@ -1037,7 +1037,7 @@ export type WardSectionData = {
   wardList: Ward[];
 };
 
-/** Ward board data for roles that do not load the full administrator view. */
+/** Ward board data for the ward map and capacity page, on its own. */
 export async function loadWardSectionData(
   ctx: StaffContext,
 ): Promise<WardSectionData> {
@@ -1065,6 +1065,96 @@ export async function loadWardSectionData(
       .map(([ward, stats]) => ({ ward, ...stats }))
       .sort((a, b) => b.total - a.total),
     wardList,
+  };
+}
+
+export type PatientFlowSectionData = {
+  flow: { day: string; admissions: number; discharges: number }[];
+  patientFlow: PatientFlowRow[];
+};
+
+/**
+ * Patient flow data for the flow page, on its own: the last seven days of
+ * admissions and discharges, plus recent encounters and their admissions.
+ */
+export async function loadPatientFlowSectionData(
+  ctx: StaffContext,
+): Promise<PatientFlowSectionData> {
+  if (!ctx.tenantId) {
+    throw new Error("Your hospital workspace is missing its hospital ID.");
+  }
+
+  const weekAgo = dayBounds(-6).start;
+  const [encounterRes, weekAdmissionRes] = await Promise.all([
+    ctx.facilityId
+      ? supabase
+          .from("encounters")
+          .select(
+            "id, patient_id, encounter_type, started_at, ended_at, status",
+          )
+          .eq("tenant_id", ctx.tenantId)
+          .eq("facility_id", ctx.facilityId)
+          .order("started_at", { ascending: false })
+          .limit(50)
+      : Promise.resolve({
+          data: [] as {
+            id: string;
+            patient_id: string;
+            encounter_type: string;
+            started_at: string;
+            ended_at: string | null;
+            status: string;
+          }[],
+          error: null,
+        }),
+    supabase
+      .from("admissions")
+      .select("id, admitted_at, discharged_at")
+      .eq("tenant_id", ctx.tenantId)
+      .eq("facility_id", ctx.facilityId ?? "")
+      .or(`admitted_at.gte.${weekAgo},discharged_at.gte.${weekAgo}`),
+  ]);
+  throwQueryErrors("patient flow", encounterRes, weekAdmissionRes);
+
+  const encounters = encounterRes.data ?? [];
+  const admissionRes = encounters.length
+    ? await supabase
+        .from("admissions")
+        .select("id, encounter_id, admitted_at, discharged_at, status")
+        .eq("tenant_id", ctx.tenantId)
+        .in(
+          "encounter_id",
+          encounters.map((row) => row.id),
+        )
+    : { data: [], error: null };
+  throwQueryErrors("patient flow admissions", admissionRes);
+
+  const patients = await patientLookup(
+    encounters.map((row) => row.patient_id),
+    ctx.tenantId,
+  );
+  const admissionByEncounter = new Map(
+    (admissionRes.data ?? []).map((row) => [row.encounter_id, row]),
+  );
+
+  return {
+    flow: buildFlowSeries(weekAdmissionRes.data ?? []),
+    patientFlow: encounters.map((row) => {
+      const admission = admissionByEncounter.get(row.id);
+      const patient = patients.get(row.patient_id);
+      return {
+        encounterId: row.id,
+        patient: patient?.name ?? "Patient",
+        number: patient?.number ?? null,
+        encounterType: row.encounter_type,
+        startedAt: row.started_at,
+        encounterStatus: row.status,
+        admissionId: admission?.id ?? null,
+        admissionStatus: admission?.status ?? null,
+        admittedAt: admission?.admitted_at ?? null,
+        dischargedAt: admission?.discharged_at ?? null,
+      };
+    }),
   };
 }
 
@@ -4928,6 +5018,194 @@ export async function loadAdminNotifications(
   });
 }
 
+type DepartmentStaffInputs = {
+  departments: { id: string; name: string }[];
+  employees: {
+    id: string;
+    department_id: string | null;
+    employee_code: string;
+    user_id: string | null;
+    designation_id: string | null;
+    employment_status: string;
+    availability: string;
+  }[];
+  designations: { id: string; name: string }[];
+  staffRequests: { user_id: string; full_name: string; email: string }[];
+  roles: { id: string; name: string }[];
+  roleAssignments: {
+    user_id: string;
+    role_id: string;
+    valid_from: string;
+    valid_until: string | null;
+  }[];
+};
+
+/**
+ * Shapes the department list and its staff roster from the raw rows. Shared by
+ * the full admin dashboard and the lightweight departments page so both always
+ * show the same numbers.
+ */
+function buildDepartmentStaffData({
+  departments,
+  employees,
+  designations,
+  staffRequests,
+  roles,
+  roleAssignments,
+}: DepartmentStaffInputs): {
+  departments: AdminData["departments"];
+  departmentStaff: DepartmentStaffRow[];
+} {
+  const departmentIds = new Set(departments.map((department) => department.id));
+  const facilityEmployees = employees.filter(
+    (employee) =>
+      employee.department_id !== null &&
+      departmentIds.has(employee.department_id),
+  );
+
+  const designationNames = new Map(
+    designations.map((designation) => [designation.id, designation.name]),
+  );
+  const staffNames = new Map(
+    staffRequests.map((request) => [request.user_id, request]),
+  );
+  const roleNames = new Map(roles.map((role) => [role.id, role.name]));
+  const rolesByUser = new Map<string, string[]>();
+  const now = new Date();
+  for (const assignment of roleAssignments) {
+    if (
+      new Date(assignment.valid_from) > now ||
+      (assignment.valid_until !== null &&
+        new Date(assignment.valid_until) <= now)
+    ) {
+      continue;
+    }
+    const role = roleNames.get(assignment.role_id);
+    if (!role) continue;
+    const list = rolesByUser.get(assignment.user_id) ?? [];
+    list.push(role);
+    rolesByUser.set(assignment.user_id, list);
+  }
+
+  const departmentNameById = new Map(
+    departments.map((department) => [department.id, department.name]),
+  );
+  const departmentStaff: DepartmentStaffRow[] = facilityEmployees
+    .map((employee) => {
+      const request = employee.user_id
+        ? staffNames.get(employee.user_id)
+        : undefined;
+      return {
+        employeeId: employee.id,
+        employeeCode: employee.employee_code,
+        name: request?.full_name ?? null,
+        email: request?.email ?? null,
+        departmentId: employee.department_id,
+        departmentName:
+          departmentNameById.get(employee.department_id ?? "") ?? "Department",
+        designationId: employee.designation_id,
+        designationName: employee.designation_id
+          ? (designationNames.get(employee.designation_id) ?? null)
+          : null,
+        employmentStatus: employee.employment_status,
+        availability: employee.availability,
+        roles: [
+          ...new Set(
+            employee.user_id ? (rolesByUser.get(employee.user_id) ?? []) : [],
+          ),
+        ].sort(),
+      };
+    })
+    .sort(
+      (a, b) =>
+        a.departmentName.localeCompare(b.departmentName) ||
+        a.employeeCode.localeCompare(b.employeeCode),
+    );
+
+  return {
+    departments: departments
+      .map((department) => ({
+        id: department.id,
+        name: department.name,
+        staff: employees.filter(
+          (employee) =>
+            employee.department_id === department.id &&
+            employee.employment_status === "active",
+        ).length,
+      }))
+      .sort((a, b) => b.staff - a.staff),
+    departmentStaff,
+  };
+}
+
+export type DepartmentStaffSectionData = Pick<
+  AdminData,
+  "departments" | "departmentStaff"
+>;
+
+/**
+ * Only what the Departments page needs. The full admin bundle loads encounters,
+ * wards, billing and prescriptions as well, which made this page wait on data
+ * it never shows. These six queries run together in a single round trip.
+ */
+export async function loadDepartmentStaffData(
+  ctx: StaffContext,
+): Promise<DepartmentStaffSectionData> {
+  const { tenantId, facilityId } = requireTenantAndFacility(
+    ctx,
+    "department workspace",
+  );
+
+  const [
+    deptRes,
+    employeeRes,
+    designationRes,
+    staffRequestRes,
+    roleRes,
+    assignmentRes,
+  ] = await Promise.all([
+    supabase
+      .from("departments")
+      .select("id, name")
+      .eq("tenant_id", tenantId)
+      .eq("facility_id", facilityId),
+    supabase
+      .from("employees")
+      .select(
+        "id, department_id, employee_code, user_id, designation_id, employment_status, availability",
+      )
+      .eq("tenant_id", tenantId),
+    supabase.from("designations").select("id, name"),
+    supabase
+      .from("staff_approval_requests")
+      .select("user_id, full_name, email")
+      .eq("tenant_id", tenantId),
+    supabase.from("roles").select("id, name"),
+    supabase
+      .from("user_role_assignments")
+      .select("user_id, role_id, valid_from, valid_until")
+      .eq("tenant_id", tenantId),
+  ]);
+  throwQueryErrors(
+    "your departments",
+    deptRes,
+    employeeRes,
+    designationRes,
+    staffRequestRes,
+    roleRes,
+    assignmentRes,
+  );
+
+  return buildDepartmentStaffData({
+    departments: deptRes.data ?? [],
+    employees: employeeRes.data ?? [],
+    designations: designationRes.data ?? [],
+    staffRequests: staffRequestRes.data ?? [],
+    roles: roleRes.data ?? [],
+    roleAssignments: assignmentRes.data ?? [],
+  });
+}
+
 export async function loadAdminData(ctx: StaffContext): Promise<AdminData> {
   if (!ctx.tenantId) {
     throw new Error("Your hospital workspace is missing its hospital ID.");
@@ -5185,68 +5463,15 @@ export async function loadAdminData(ctx: StaffContext): Promise<AdminData> {
     staffAssignmentRes,
   );
 
-  const designationNames = new Map(
-    (designationRes.data ?? []).map((designation) => [
-      designation.id,
-      designation.name,
-    ]),
-  );
-  const staffNames = new Map(
-    (staffRequestRes.data ?? []).map((row) => [row.user_id, row]),
-  );
-  const roleNames = new Map(
-    (staffRoleRes.data ?? []).map((role) => [role.id, role.name]),
-  );
-  const rolesByUser = new Map<string, string[]>();
-  const now = new Date();
-  for (const assignment of staffAssignmentRes.data ?? []) {
-    if (
-      new Date(assignment.valid_from) > now ||
-      (assignment.valid_until !== null &&
-        new Date(assignment.valid_until) <= now)
-    ) {
-      continue;
-    }
-    const role = roleNames.get(assignment.role_id);
-    if (!role) continue;
-    const roles = rolesByUser.get(assignment.user_id) ?? [];
-    roles.push(role);
-    rolesByUser.set(assignment.user_id, roles);
-  }
-  const departmentNameById = new Map(
-    (deptRes.data ?? []).map((dept) => [dept.id, dept.name]),
-  );
-  const departmentStaff: DepartmentStaffRow[] = facilityEmployees
-    .map((employee) => {
-      const request = employee.user_id
-        ? staffNames.get(employee.user_id)
-        : undefined;
-      return {
-        employeeId: employee.id,
-        employeeCode: employee.employee_code,
-        name: request?.full_name ?? null,
-        email: request?.email ?? null,
-        departmentId: employee.department_id,
-        departmentName:
-          departmentNameById.get(employee.department_id ?? "") ?? "Department",
-        designationId: employee.designation_id,
-        designationName: employee.designation_id
-          ? (designationNames.get(employee.designation_id) ?? null)
-          : null,
-        employmentStatus: employee.employment_status,
-        availability: employee.availability,
-        roles: [
-          ...new Set(
-            employee.user_id ? (rolesByUser.get(employee.user_id) ?? []) : [],
-          ),
-        ].sort(),
-      };
-    })
-    .sort(
-      (a, b) =>
-        a.departmentName.localeCompare(b.departmentName) ||
-        a.employeeCode.localeCompare(b.employeeCode),
-    );
+  const { departments: departmentRows, departmentStaff } =
+    buildDepartmentStaffData({
+      departments: deptRes.data ?? [],
+      employees,
+      designations: designationRes.data ?? [],
+      staffRequests: staffRequestRes.data ?? [],
+      roles: staffRoleRes.data ?? [],
+      roleAssignments: staffAssignmentRes.data ?? [],
+    });
 
   const invoicedTotal = invoiceRows.reduce(
     (sum, row) => sum + Number(row.net_amount ?? 0),
@@ -5319,17 +5544,7 @@ export async function loadAdminData(ctx: StaffContext): Promise<AdminData> {
     wards: [...wards.entries()]
       .map(([ward, stats]) => ({ ward, ...stats }))
       .sort((a, b) => b.total - a.total),
-    departments: (deptRes.data ?? [])
-      .map((dept) => ({
-        id: dept.id,
-        name: dept.name,
-        staff: employees.filter(
-          (employee) =>
-            employee.department_id === dept.id &&
-            employee.employment_status === "active",
-        ).length,
-      }))
-      .sort((a, b) => b.staff - a.staff),
+    departments: departmentRows,
     departmentStaff,
     patientFlow: flowEncounters.map((row) => {
       const admission = admissionByEncounter.get(row.id);
@@ -5538,6 +5753,52 @@ export async function loadPatientHistoryOptions(
  * Everything recorded for one patient in this hospital: their medication
  * history, visits, admissions, appointments, diagnoses and laboratory results.
  */
+export type PatientHospitalRecordRow = {
+  id: string;
+  hospitalName: string;
+  recordType: string;
+  title: string;
+  summary: string | null;
+  recordedOn: string | null;
+  providedBy: string;
+  filePath: string | null;
+  fileName: string | null;
+};
+
+/**
+ * Records the patient carried from earlier hospitals. Row level security
+ * scopes this to the patient, the staff of the patient's current hospital and
+ * platform administrators, so the previous hospital can no longer read it once
+ * the patient has moved.
+ */
+export async function loadPatientHospitalRecords(
+  patientId: string,
+): Promise<PatientHospitalRecordRow[]> {
+  const { data, error } = await supabase
+    .from("patient_hospital_records")
+    .select(
+      "id, hospital_name, record_type, title, summary, recorded_on, provided_by, file_path, file_name",
+    )
+    .eq("patient_id", patientId)
+    .order("recorded_on", { ascending: false });
+  if (error) {
+    throw new Error(
+      `Could not load records from earlier hospitals: ${error.message}`,
+    );
+  }
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    hospitalName: row.hospital_name,
+    recordType: row.record_type,
+    title: row.title,
+    summary: row.summary,
+    recordedOn: row.recorded_on,
+    providedBy: row.provided_by,
+    filePath: row.file_path,
+    fileName: row.file_name,
+  }));
+}
+
 export async function loadPatientClinicalHistory(
   ctx: StaffContext,
   patientId: string,

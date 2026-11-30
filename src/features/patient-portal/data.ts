@@ -75,6 +75,11 @@ type PatientInvoice = {
   id: string;
   number: string;
   amount: number;
+  grossAmount: number;
+  discountAmount: number;
+  taxAmount: number;
+  paidAmount: number;
+  outstanding: number;
   status: string;
   issuedAt: string | null;
 };
@@ -82,10 +87,12 @@ type PatientInvoice = {
 type PatientPayment = {
   id: string;
   reference: string;
+  method: string;
   amount: number;
   currency: string;
   status: string;
   receivedAt: string | null;
+  invoices: string[];
 };
 
 type PatientInvoiceItem = {
@@ -93,11 +100,25 @@ type PatientInvoiceItem = {
   invoiceId: string;
   description: string;
   quantity: number;
+  unitPrice: number;
   amount: number;
+};
+
+export type PatientHospitalRecord = {
+  id: string;
+  hospitalName: string;
+  recordType: string;
+  title: string;
+  summary: string | null;
+  recordedOn: string | null;
+  providedBy: string;
+  filePath: string | null;
+  fileName: string | null;
 };
 
 export type PatientPortalData = {
   patientName: string;
+  hospitalName: string;
   accessPending: boolean;
   patients: PatientRecord[];
   appointments: PatientAppointment[];
@@ -110,6 +131,7 @@ export type PatientPortalData = {
   invoices: PatientInvoice[];
   invoiceItems: PatientInvoiceItem[];
   payments: PatientPayment[];
+  hospitalRecords: PatientHospitalRecord[];
 };
 
 function requireData<T>(
@@ -128,7 +150,7 @@ function requireData<T>(
 export async function loadPatientPortalData(
   userId: string,
 ): Promise<PatientPortalData> {
-  const [profileResult, accessResult] = await Promise.all([
+  const [profileResult, accessResult, hospitalResult] = await Promise.all([
     supabase
       .from("patient_profiles")
       .select("full_name")
@@ -138,6 +160,7 @@ export async function loadPatientPortalData(
       .from("patient_portal_access")
       .select("patient_id, status")
       .eq("user_id", userId),
+    supabase.rpc("patient_hospital_name"),
   ]);
   if (profileResult.error) {
     throw new Error(
@@ -150,10 +173,13 @@ export async function loadPatientPortalData(
   );
   const patientIds = [...new Set(activeAccesses.map((row) => row.patient_id))];
   const patientName = profileResult.data?.full_name ?? "Patient";
+  const hospitalName =
+    (hospitalResult.error ? null : hospitalResult.data) || "CanPreciseAI";
 
   if (!patientIds.length) {
     return {
       patientName,
+      hospitalName,
       accessPending: true,
       patients: [],
       appointments: [],
@@ -166,6 +192,7 @@ export async function loadPatientPortalData(
       invoices: [],
       invoiceItems: [],
       payments: [],
+      hospitalRecords: [],
     };
   }
 
@@ -180,6 +207,7 @@ export async function loadPatientPortalData(
     radiologyOrderResult,
     invoiceResult,
     paymentResult,
+    hospitalRecordResult,
   ] = await Promise.all([
     supabase
       .from("patients")
@@ -224,17 +252,29 @@ export async function loadPatientPortalData(
       .limit(20),
     supabase
       .from("invoices")
-      .select("id, invoice_number, net_amount, status, issued_at")
+      .select(
+        "id, invoice_number, gross_amount, discount_amount, tax_amount, net_amount, status, issued_at",
+      )
       .in("patient_id", patientIds)
       .in("status", ["issued", "partially_paid", "paid"])
       .order("issued_at", { ascending: false })
       .limit(10),
     supabase
       .from("payments")
-      .select("id, payment_reference, amount, currency, status, received_at")
+      .select(
+        "id, payment_reference, method, amount, currency, status, received_at",
+      )
       .in("patient_id", patientIds)
       .order("received_at", { ascending: false })
       .limit(10),
+    supabase
+      .from("patient_hospital_records")
+      .select(
+        "id, hospital_name, record_type, title, summary, recorded_on, provided_by, file_path, file_name",
+      )
+      .in("patient_id", patientIds)
+      .order("recorded_on", { ascending: false })
+      .limit(60),
   ]);
   const patients = requireData("your patient records", patientResult);
   const appointments = requireData("appointments", appointmentResult);
@@ -246,6 +286,10 @@ export async function loadPatientPortalData(
   const radiologyOrders = requireData("imaging orders", radiologyOrderResult);
   const invoices = requireData("invoices", invoiceResult);
   const payments = requireData("payments", paymentResult);
+  const hospitalRecords = requireData(
+    "previous hospital records",
+    hospitalRecordResult,
+  );
   const encounterIds = encounters.map((row) => row.id);
   const labOrderIds = labOrders.map((row) => row.id);
   const radiologyOrderIds = radiologyOrders.map((row) => row.id);
@@ -257,6 +301,7 @@ export async function loadPatientPortalData(
     radiologyReportResult,
     prescriptionResult,
     invoiceItemResult,
+    allocationResult,
   ] = await Promise.all([
     encounterIds.length
       ? supabase
@@ -295,9 +340,17 @@ export async function loadPatientPortalData(
     invoiceIds.length
       ? supabase
           .from("invoice_items")
-          .select("id, invoice_id, description, quantity, line_total")
+          .select(
+            "id, invoice_id, description, quantity, unit_price, line_total",
+          )
           .in("invoice_id", invoiceIds)
           .order("created_at")
+      : Promise.resolve({ data: [], error: null }),
+    invoiceIds.length
+      ? supabase
+          .from("payment_allocations")
+          .select("payment_id, invoice_id, allocated_amount")
+          .in("invoice_id", invoiceIds)
       : Promise.resolve({ data: [], error: null }),
   ]);
   const diagnoses = requireData("diagnoses", diagnosisResult);
@@ -308,6 +361,24 @@ export async function loadPatientPortalData(
   );
   const prescriptions = requireData("prescriptions", prescriptionResult);
   const invoiceItems = requireData("invoice items", invoiceItemResult);
+  const allocations = requireData("invoice payments", allocationResult);
+  const paidByInvoice = new Map<string, number>();
+  const invoicesByPayment = new Map<string, string[]>();
+  const invoiceNumberById = new Map(
+    invoices.map((row) => [row.id, row.invoice_number]),
+  );
+  for (const allocation of allocations) {
+    paidByInvoice.set(
+      allocation.invoice_id,
+      (paidByInvoice.get(allocation.invoice_id) ?? 0) +
+        Number(allocation.allocated_amount),
+    );
+    const invoiceNumber = invoiceNumberById.get(allocation.invoice_id);
+    if (!invoiceNumber) continue;
+    const linked = invoicesByPayment.get(allocation.payment_id) ?? [];
+    if (!linked.includes(invoiceNumber)) linked.push(invoiceNumber);
+    invoicesByPayment.set(allocation.payment_id, linked);
+  }
   const labItemIds = labItems.map((row) => row.id);
   const testIds = [...new Set(labItems.map((row) => row.test_id))];
   const prescriptionIds = prescriptions.map((row) => row.id);
@@ -355,6 +426,7 @@ export async function loadPatientPortalData(
 
   return {
     patientName,
+    hospitalName,
     accessPending: false,
     patients: patients.map((row) => ({
       id: row.id,
@@ -443,27 +515,50 @@ export async function loadPatientPortalData(
         createdAt: prescription?.created_at ?? "",
       };
     }),
-    invoices: invoices.map((row) => ({
-      id: row.id,
-      number: row.invoice_number,
-      amount: Number(row.net_amount),
-      status: row.status,
-      issuedAt: row.issued_at,
-    })),
+    invoices: invoices.map((row) => {
+      const amount = Number(row.net_amount);
+      const paidAmount = paidByInvoice.get(row.id) ?? 0;
+      return {
+        id: row.id,
+        number: row.invoice_number,
+        amount,
+        grossAmount: Number(row.gross_amount),
+        discountAmount: Number(row.discount_amount),
+        taxAmount: Number(row.tax_amount),
+        paidAmount,
+        outstanding: Math.max(amount - paidAmount, 0),
+        status: row.status,
+        issuedAt: row.issued_at,
+      };
+    }),
     invoiceItems: invoiceItems.map((row) => ({
       id: row.id,
       invoiceId: row.invoice_id,
       description: row.description ?? "Service",
       quantity: Number(row.quantity),
+      unitPrice: Number(row.unit_price),
       amount: Number(row.line_total),
     })),
     payments: payments.map((row) => ({
       id: row.id,
       reference: row.payment_reference,
+      method: row.method,
       amount: Number(row.amount),
       currency: row.currency,
       status: row.status,
       receivedAt: row.received_at,
+      invoices: invoicesByPayment.get(row.id) ?? [],
+    })),
+    hospitalRecords: hospitalRecords.map((row) => ({
+      id: row.id,
+      hospitalName: row.hospital_name,
+      recordType: row.record_type,
+      title: row.title,
+      summary: row.summary,
+      recordedOn: row.recorded_on,
+      providedBy: row.provided_by,
+      filePath: row.file_path,
+      fileName: row.file_name,
     })),
   };
 }
