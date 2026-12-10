@@ -150,6 +150,7 @@ export function PrescriptionQueuePanel({ ctx }: { ctx: StaffContext }) {
         {
           patient: first.patient,
           patientNumber: first.patientNumber,
+          demographics: first.demographics,
           prescriber: prescriberDetails(first),
           prescriberDepartment: first.prescriberDepartment,
           prescriberSpecialization: first.prescriberSpecialization,
@@ -441,6 +442,7 @@ export function PrescriptionQueuePanel({ ctx }: { ctx: StaffContext }) {
                             ctx.facilityName ?? ctx.tenantName ?? "Hospital",
                           patient: document.patient,
                           patientNumber: document.patientNumber,
+                          demographics: document.demographics,
                           prescribedAt: document.prescribedAt,
                           status: document.status,
                           prescriberName: document.prescriber,

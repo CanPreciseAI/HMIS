@@ -1,4 +1,6 @@
 import { formatDate } from "./data";
+import { PatientDemographicsBlock } from "./patient-demographics-block";
+import type { PatientDemographics } from "./patient-demographics";
 import { StatusPill } from "./ui";
 
 export type LabReportTestRow = {
@@ -16,6 +18,7 @@ export type LabReportDocumentData = {
   facilityName: string;
   patient: string;
   patientNumber: string;
+  demographics?: PatientDemographics;
   orderedAt: string | null;
   resultedAt: string;
   verifiedAt: string | null;
@@ -65,19 +68,12 @@ export function LabReportDocument({
         </div>
       </header>
 
+      {report.demographics ? (
+        <PatientDemographicsBlock demographics={report.demographics} />
+      ) : null}
+
       <div className="grid gap-4 py-4 sm:grid-cols-2">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Patient
-          </p>
-          <p className="mt-1 text-sm font-semibold text-foreground">
-            {report.patient}
-          </p>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {report.patientNumber}
-          </p>
-        </div>
-        <div className="sm:text-right">
+        <div className="sm:col-start-2 sm:text-right">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             Ordered by
           </p>

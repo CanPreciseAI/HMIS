@@ -17,6 +17,8 @@ import {
   type ArchivePrefill,
 } from "./patient-archive-composer";
 import { EmptyState, Panel, StatusPill } from "./ui";
+import { PatientDemographicsBlock } from "./patient-demographics-block";
+import { buildPatientDemographics } from "./patient-demographics";
 
 export type YourPatientRow = {
   id: string;
@@ -363,6 +365,17 @@ export function PatientHistoryDetails({
   }
 
   const age = history ? ageLabel(history.patient.dateOfBirth) : null;
+  const demographics = history
+    ? buildPatientDemographics({
+        name: history.patient.name,
+        gender: history.patient.sex,
+        dateOfBirth: history.patient.dateOfBirth,
+        address: history.patient.address,
+        ethnicity: history.patient.ethnicity,
+        hospitalNumber: history.patient.number,
+        healthNumber: history.patient.healthIdentifier,
+      })
+    : null;
   const archivePrefill = useMemo(() => buildArchivePrefill(history), [history]);
 
   return (
@@ -417,6 +430,12 @@ export function PatientHistoryDetails({
               </span>
             )}
           </div>
+
+          {demographics ? (
+            <div className="mt-3 rounded-xl border border-border bg-card px-3">
+              <PatientDemographicsBlock demographics={demographics} />
+            </div>
+          ) : null}
 
           <div className="mt-4 grid gap-5 xl:grid-cols-2">
             <div>

@@ -49,6 +49,8 @@ import { PatientHealthDocumentsPanel } from "@/features/patient-portal/health-do
 import { HospitalRecordUploadPanel } from "@/features/patient-portal/hospital-records";
 import { getPatientHealthDocumentUrl } from "@/features/dashboard/health-records-data";
 import { InvoiceDocument } from "@/features/dashboard/invoice-document";
+import { buildPatientDemographics } from "@/features/dashboard/patient-demographics";
+import { PatientDemographicsBlock } from "@/features/dashboard/patient-demographics-block";
 import { PdfViewer } from "@/features/dashboard/pdf-viewer";
 import { PrescriptionDocument } from "@/features/dashboard/prescription-document";
 import { printDocument } from "@/features/dashboard/print-document";
@@ -56,6 +58,52 @@ import {
   startInvoicePayment,
   syncInvoicePayment,
 } from "@/features/payments/server";
+
+function portalDemographics(
+  patient:
+    | {
+        name: string;
+        number: string;
+        dateOfBirth: string;
+        sex: string;
+        address: string | null;
+        ethnicity: string | null;
+        healthIdentifier: string | null;
+      }
+    | undefined,
+  fallbackName: string,
+) {
+  if (!patient) return buildPatientDemographics({ name: fallbackName });
+  return buildPatientDemographics({
+    name: patient.name,
+    gender: patient.sex,
+    dateOfBirth: patient.dateOfBirth,
+    address: patient.address,
+    ethnicity: patient.ethnicity,
+    hospitalNumber: patient.number,
+    healthNumber: patient.healthIdentifier,
+  });
+}
+
+function PatientDemographicsPanel({
+  patient,
+  fallbackName,
+}: {
+  patient: Parameters<typeof portalDemographics>[0];
+  fallbackName: string;
+}) {
+  return (
+    <Panel
+      title="Patient demographics"
+      subtitle="Your details as held on your hospital record."
+    >
+      <PatientDemographicsBlock
+        demographics={portalDemographics(patient, fallbackName)}
+        showHeading={false}
+      />
+    </Panel>
+  );
+}
 
 const SECTIONS = [
   {
@@ -800,6 +848,11 @@ function PatientPortal() {
                   <>
                     {section === "overview" && (
                       <>
+                        <PatientDemographicsPanel
+                          patient={data.patients[0]}
+                          fallbackName={data.patientName}
+                        />
+
                         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                           <StatCard
                             icon={CalendarDays}
@@ -947,6 +1000,11 @@ function PatientPortal() {
 
                     {section === "health-records" && (
                       <div className="space-y-5">
+                        <PatientDemographicsPanel
+                          patient={data.patients[0]}
+                          fallbackName={data.patientName}
+                        />
+
                         <Panel
                           title="Conditions"
                           subtitle={`${data.diagnoses.length} condition${
@@ -1177,6 +1235,10 @@ function PatientPortal() {
                                             patient,
                                             patientNumber:
                                               data.patients[0]?.number ?? null,
+                                            demographics: portalDemographics(
+                                              data.patients[0],
+                                              patient,
+                                            ),
                                             prescribedAt:
                                               first.createdAt || null,
                                             status: first.status,
@@ -1400,6 +1462,10 @@ function PatientPortal() {
                                   number: selectedInvoice.number,
                                   patient:
                                     data.patients[0]?.name ?? data.patientName,
+                                  demographics: portalDemographics(
+                                    data.patients[0],
+                                    data.patientName,
+                                  ),
                                   issuedAt: selectedInvoice.issuedAt,
                                   status: selectedInvoice.status,
                                   items: data.invoiceItems
@@ -1473,6 +1539,11 @@ function PatientPortal() {
 
                     {section === "hospital-records" && (
                       <div className="space-y-5">
+                        <PatientDemographicsPanel
+                          patient={data.patients[0]}
+                          fallbackName={data.patientName}
+                        />
+
                         <div id="hospital-record-form">
                           {primaryPatient ? (
                             <HospitalRecordUploadPanel

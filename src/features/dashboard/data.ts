@@ -1,4 +1,8 @@
 import { supabase } from "@/integrations/supabase/client";
+import {
+  buildPatientDemographics,
+  type PatientDemographics,
+} from "./patient-demographics";
 
 /**
  * Data access for role workspaces. Every query runs as the signed-in
@@ -478,10 +482,19 @@ async function patientLookup(
 ) {
   const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
   if (!unique.length)
-    return new Map<string, { name: string; number: string | null }>();
+    return new Map<
+      string,
+      {
+        name: string;
+        number: string | null;
+        demographics: PatientDemographics;
+      }
+    >();
   let query = supabase
     .from("patients")
-    .select("id, name, patient_number")
+    .select(
+      "id, name, patient_number, date_of_birth, sex, address, ethnicity, health_identifier",
+    )
     .in("id", unique);
   if (tenantId) query = query.eq("tenant_id", tenantId);
   const { data, error } = await query;
@@ -491,7 +504,19 @@ async function patientLookup(
   return new Map(
     (data ?? []).map((row) => [
       row.id,
-      { name: row.name, number: row.patient_number },
+      {
+        name: row.name,
+        number: row.patient_number,
+        demographics: buildPatientDemographics({
+          name: row.name,
+          gender: row.sex,
+          dateOfBirth: row.date_of_birth,
+          address: row.address,
+          ethnicity: row.ethnicity,
+          hospitalNumber: row.patient_number,
+          healthNumber: row.health_identifier,
+        }),
+      },
     ]),
   );
 }
@@ -957,6 +982,20 @@ export async function dispatchMedicineOrder(
   }
 }
 
+/**
+ * The supplier sends its invoice for an order once the medicines are on their
+ * way or collected. The invoice record and its PDF become available to the
+ * hospital at that moment.
+ */
+export async function sendVendorInvoice(orderId: string): Promise<void> {
+  const { error } = await supabase.rpc("vendor_send_invoice", {
+    _order_id: orderId,
+  });
+  if (error) {
+    throw new Error(`Could not send the invoice: ${error.message}`);
+  }
+}
+
 /** Hospital administrator pays the supplier invoice for a medicine order. */
 export async function payVendorInvoice(
   invoiceId: string,
@@ -1311,6 +1350,7 @@ export type InvoiceRow = {
   id: string;
   number: string;
   patient: string;
+  demographics: PatientDemographics;
   items: InvoiceLineItem[];
   grossAmount: number;
   discountAmount: number;
@@ -1796,18 +1836,24 @@ export async function loadFacilityInvoices(
     itemsByInvoice.set(item.invoice_id, items);
   }
 
-  return rows.map((row) => ({
-    id: row.id,
-    number: row.invoice_number,
-    patient: patients.get(row.patient_id)?.name ?? "Patient",
-    items: itemsByInvoice.get(row.id) ?? [],
-    grossAmount: Number(row.gross_amount),
-    discountAmount: Number(row.discount_amount),
-    taxAmount: Number(row.tax_amount),
-    amount: Number(row.net_amount),
-    status: row.status,
-    issuedAt: row.issued_at,
-  }));
+  return rows.map((row) => {
+    const patient = patients.get(row.patient_id);
+    return {
+      id: row.id,
+      number: row.invoice_number,
+      patient: patient?.name ?? "Patient",
+      demographics:
+        patient?.demographics ??
+        buildPatientDemographics({ name: patient?.name ?? "Patient" }),
+      items: itemsByInvoice.get(row.id) ?? [],
+      grossAmount: Number(row.gross_amount),
+      discountAmount: Number(row.discount_amount),
+      taxAmount: Number(row.tax_amount),
+      amount: Number(row.net_amount),
+      status: row.status,
+      issuedAt: row.issued_at,
+    };
+  });
 }
 
 export async function loadInvoicePatientOptions(
@@ -3410,7 +3456,9 @@ export type PrescriptionLine = {
   id: string;
   medicine: string;
   patient: string;
+  patientId: string | null;
   patientNumber: string | null;
+  demographics: PatientDemographics;
   prescriber: string;
   prescriberId: string | null;
   prescriberDepartment: string | null;
@@ -3488,11 +3536,19 @@ export async function loadFacilityPrescriptionLines(
   if (error) {
     throw new Error(`Could not load prescriptions: ${error.message}`);
   }
+  const patientMap = await patientLookup(
+    (data ?? []).map((row) => row.patient_id),
+    ctx.tenantId,
+  );
   return (data ?? []).map((row) => ({
     id: row.item_id,
     medicine: row.medicine_name,
     patient: row.patient_name,
+    patientId: row.patient_id,
     patientNumber: row.patient_number,
+    demographics:
+      patientMap.get(row.patient_id)?.demographics ??
+      buildPatientDemographics({ name: row.patient_name }),
     prescriber: row.prescriber_name,
     prescriberId: row.prescriber_id,
     prescriberDepartment: row.prescriber_department,
@@ -3534,6 +3590,7 @@ export type DoctorPrescriptionHistoryRow = {
   id: string;
   patient: string;
   patientNumber: string | null;
+  demographics: PatientDemographics;
   prescribedAt: string;
   status: string;
   prescriberName: string;
@@ -3668,6 +3725,9 @@ export async function loadDoctorPrescriptionHistory(
       id: prescription.id,
       patient: patient?.name ?? "Patient",
       patientNumber: patient?.number ?? null,
+      demographics:
+        patient?.demographics ??
+        buildPatientDemographics({ name: patient?.name ?? "Patient" }),
       prescribedAt: prescription.created_at,
       status: prescription.status,
       prescriberName: ctx.fullName,
@@ -5854,6 +5914,9 @@ export type PatientHistoryOption = {
   number: string;
   dateOfBirth: string | null;
   sex: string | null;
+  address: string | null;
+  ethnicity: string | null;
+  healthIdentifier: string | null;
 };
 
 export type PatientHistoryEvent = {
@@ -5911,7 +5974,9 @@ export async function loadPatientHistoryOptions(
   if (!ctx.tenantId) return [];
   const { data, error } = await supabase
     .from("patients")
-    .select("id, name, patient_number, date_of_birth, sex")
+    .select(
+      "id, name, patient_number, date_of_birth, sex, address, ethnicity, health_identifier",
+    )
     .eq("tenant_id", ctx.tenantId)
     .eq("status", "active")
     .order("name", { ascending: true })
@@ -5925,6 +5990,9 @@ export async function loadPatientHistoryOptions(
     number: row.patient_number,
     dateOfBirth: row.date_of_birth,
     sex: row.sex,
+    address: row.address,
+    ethnicity: row.ethnicity,
+    healthIdentifier: row.health_identifier,
   }));
 }
 
@@ -5989,7 +6057,9 @@ export async function loadPatientClinicalHistory(
 
   const patientRes = await supabase
     .from("patients")
-    .select("id, name, patient_number, date_of_birth, sex")
+    .select(
+      "id, name, patient_number, date_of_birth, sex, address, ethnicity, health_identifier",
+    )
     .eq("tenant_id", tenantId)
     .eq("id", patientId)
     .maybeSingle();
@@ -6233,6 +6303,9 @@ export async function loadPatientClinicalHistory(
       number: patient.patient_number,
       dateOfBirth: patient.date_of_birth,
       sex: patient.sex,
+      address: patient.address,
+      ethnicity: patient.ethnicity,
+      healthIdentifier: patient.health_identifier,
     },
     allergies: (allergyRes.data ?? []).map((row) => ({
       substance: row.substance,

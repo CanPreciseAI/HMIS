@@ -1,4 +1,8 @@
 import { supabase } from "@/integrations/supabase/client";
+import {
+  buildPatientDemographics,
+  type PatientDemographics,
+} from "./patient-demographics";
 
 export const PATIENT_HEALTH_BUCKET = "patient-health-records";
 
@@ -33,6 +37,7 @@ export type PatientHealthCondition = {
 };
 
 export type PatientHealthRecord = {
+  demographics: PatientDemographics | null;
   allergies: PatientHealthAllergy[];
   conditions: PatientHealthCondition[];
   documents: PatientHealthDocument[];
@@ -46,21 +51,35 @@ export type PatientHealthRecord = {
 export async function loadPatientHealthRecord(
   patientId: string,
 ): Promise<PatientHealthRecord> {
-  const [allergyRes, encounterRes, documentRes] = await Promise.all([
-    supabase
-      .from("allergies")
-      .select("id, substance, reaction, severity, status, created_at")
-      .eq("patient_id", patientId)
-      .order("created_at", { ascending: false }),
-    supabase.from("encounters").select("id").eq("patient_id", patientId),
-    supabase
-      .from("patient_health_documents")
-      .select(
-        "id, title, category, file_name, file_path, mime_type, file_size, notes, uploader_role, created_at",
-      )
-      .eq("patient_id", patientId)
-      .order("created_at", { ascending: false }),
-  ]);
+  const [patientRes, allergyRes, encounterRes, documentRes] = await Promise.all(
+    [
+      supabase
+        .from("patients")
+        .select(
+          "id, name, patient_number, date_of_birth, sex, address, ethnicity, health_identifier",
+        )
+        .eq("id", patientId)
+        .maybeSingle(),
+      supabase
+        .from("allergies")
+        .select("id, substance, reaction, severity, status, created_at")
+        .eq("patient_id", patientId)
+        .order("created_at", { ascending: false }),
+      supabase.from("encounters").select("id").eq("patient_id", patientId),
+      supabase
+        .from("patient_health_documents")
+        .select(
+          "id, title, category, file_name, file_path, mime_type, file_size, notes, uploader_role, created_at",
+        )
+        .eq("patient_id", patientId)
+        .order("created_at", { ascending: false }),
+    ],
+  );
+  if (patientRes.error) {
+    throw new Error(
+      `Could not load the patient's details: ${patientRes.error.message}`,
+    );
+  }
   if (allergyRes.error) {
     throw new Error(`Could not load allergies: ${allergyRes.error.message}`);
   }
@@ -91,7 +110,19 @@ export async function loadPatientHealthRecord(
     );
   }
 
+  const patient = patientRes.data;
   return {
+    demographics: patient
+      ? buildPatientDemographics({
+          name: patient.name,
+          gender: patient.sex,
+          dateOfBirth: patient.date_of_birth,
+          address: patient.address,
+          ethnicity: patient.ethnicity,
+          hospitalNumber: patient.patient_number,
+          healthNumber: patient.health_identifier,
+        })
+      : null,
     allergies: (allergyRes.data ?? []).map((row) => ({
       id: row.id,
       substance: row.substance,

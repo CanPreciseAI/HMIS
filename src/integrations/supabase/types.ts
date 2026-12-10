@@ -2800,9 +2800,12 @@ export type Database = {
 
       patients: {
         Row: {
+          address: string | null;
           contact_details: string | null;
           created_at: string;
           date_of_birth: string;
+          ethnicity: string | null;
+          health_identifier: string | null;
           id: string;
           name: string;
           patient_number: string;
@@ -2812,9 +2815,12 @@ export type Database = {
           updated_at: string;
         };
         Insert: {
+          address?: string | null;
           contact_details?: string | null;
           created_at?: string;
           date_of_birth: string;
+          ethnicity?: string | null;
+          health_identifier?: string | null;
           id?: string;
           name: string;
           patient_number: string;
@@ -2824,9 +2830,12 @@ export type Database = {
           updated_at?: string;
         };
         Update: {
+          address?: string | null;
           contact_details?: string | null;
           created_at?: string;
           date_of_birth?: string;
+          ethnicity?: string | null;
+          health_identifier?: string | null;
           id?: string;
           name?: string;
           patient_number?: string;
@@ -3352,6 +3361,7 @@ export type Database = {
           id: string;
           medicine_order_id: string | null;
           po_number: string;
+          sent_at: string | null;
           status: string;
           tenant_id: string;
           total_amount: number;
@@ -3364,6 +3374,7 @@ export type Database = {
           id?: string;
           medicine_order_id?: string | null;
           po_number: string;
+          sent_at?: string | null;
           status?: string;
           tenant_id: string;
           total_amount?: number;
@@ -3376,6 +3387,7 @@ export type Database = {
           id?: string;
           medicine_order_id?: string | null;
           po_number?: string;
+          sent_at?: string | null;
           status?: string;
           tenant_id?: string;
           total_amount?: number;
@@ -4427,6 +4439,7 @@ export type Database = {
           invoice_number: string;
           medicine_order_id: string | null;
           purchase_order_id: string;
+          sent_at: string | null;
           status: string;
           updated_at: string;
           vendor_id: string;
@@ -4440,6 +4453,7 @@ export type Database = {
           invoice_number: string;
           medicine_order_id?: string | null;
           purchase_order_id: string;
+          sent_at?: string | null;
           status?: string;
           updated_at?: string;
           vendor_id: string;
@@ -5326,6 +5340,12 @@ export type Database = {
           _note?: string | null;
           _order_id: string;
           _unit_price?: number | null;
+        };
+        Returns: string | null;
+      };
+      vendor_send_invoice: {
+        Args: {
+          _order_id: string;
         };
         Returns: string | null;
       };

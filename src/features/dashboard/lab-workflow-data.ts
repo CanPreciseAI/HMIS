@@ -1,5 +1,9 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { StaffContext } from "./data";
+import {
+  buildPatientDemographics,
+  type PatientDemographics,
+} from "./patient-demographics";
 
 export type LabReviewResult = {
   resultId: string;
@@ -9,6 +13,7 @@ export type LabReviewResult = {
   test: string;
   patient: string;
   patientNumber: string;
+  demographics: PatientDemographics;
   value: string;
   unit: string;
   referenceRange: string;
@@ -91,7 +96,9 @@ export async function loadLabResultsForReview(
     patientIds.length
       ? supabase
           .from("patients")
-          .select("id, name, patient_number")
+          .select(
+            "id, name, patient_number, date_of_birth, sex, address, ethnicity, health_identifier",
+          )
           .in("id", patientIds)
       : Promise.resolve({ data: [], error: null }),
   ]);
@@ -127,6 +134,17 @@ export async function loadLabResultsForReview(
         test: tests.get(item.test_id) ?? "Lab test",
         patient: patient?.name ?? "Patient",
         patientNumber: patient?.patient_number ?? "No MRN",
+        demographics: patient
+          ? buildPatientDemographics({
+              name: patient.name,
+              gender: patient.sex,
+              dateOfBirth: patient.date_of_birth,
+              address: patient.address,
+              ethnicity: patient.ethnicity,
+              hospitalNumber: patient.patient_number,
+              healthNumber: patient.health_identifier,
+            })
+          : buildPatientDemographics({ name: "Patient" }),
         value: result.result_value,
         unit: result.unit ?? "",
         referenceRange: result.reference_range ?? "",

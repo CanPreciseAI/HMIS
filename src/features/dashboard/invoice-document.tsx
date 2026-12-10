@@ -1,4 +1,6 @@
 import { formatDate, money, type InvoiceLineItem } from "./data";
+import { PatientDemographicsBlock } from "./patient-demographics-block";
+import type { PatientDemographics } from "./patient-demographics";
 import { StatusPill } from "./ui";
 
 export type InvoiceDocumentData = {
@@ -6,6 +8,7 @@ export type InvoiceDocumentData = {
   facilityAddress?: string | null;
   number: string;
   patient: string;
+  demographics?: PatientDemographics;
   issuedAt: string | null;
   status: string;
   items: InvoiceLineItem[];
@@ -58,16 +61,12 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceDocumentData }) {
         </div>
       </header>
 
+      {invoice.demographics ? (
+        <PatientDemographicsBlock demographics={invoice.demographics} />
+      ) : null}
+
       <div className="flex flex-col justify-between gap-4 py-4 sm:flex-row">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Billed to
-          </p>
-          <p className="mt-1 text-sm font-semibold text-foreground">
-            {invoice.patient}
-          </p>
-        </div>
-        <div className="sm:text-right">
+        <div className="sm:ml-auto sm:text-right">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             Status
           </p>

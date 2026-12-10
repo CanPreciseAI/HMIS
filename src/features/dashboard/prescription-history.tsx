@@ -111,6 +111,7 @@ export function PrescriptionHistoryPanel({ ctx }: { ctx: StaffContext }) {
                           ctx.facilityName ?? ctx.tenantName ?? "Hospital",
                         patient: row.patient,
                         patientNumber: row.patientNumber,
+                        demographics: row.demographics,
                         prescribedAt: row.prescribedAt,
                         status: row.status,
                         prescriberName: row.prescriberName,

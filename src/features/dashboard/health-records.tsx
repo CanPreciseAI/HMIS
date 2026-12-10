@@ -24,6 +24,7 @@ import {
   type StaffContext,
 } from "./data";
 import { EmptyState, Panel, StatusPill } from "./ui";
+import { PatientDemographicsBlock } from "./patient-demographics-block";
 
 const fieldClass =
   "mt-1 h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60";
@@ -250,6 +251,18 @@ export function PatientHealthRecords({ ctx }: { ctx: StaffContext }) {
       ) : (
         record && (
           <>
+            {record.demographics ? (
+              <Panel
+                title="Patient demographics"
+                subtitle="Details held on this patient's hospital record"
+              >
+                <PatientDemographicsBlock
+                  demographics={record.demographics}
+                  showHeading={false}
+                />
+              </Panel>
+            ) : null}
+
             <div className="grid gap-5 lg:grid-cols-2">
               <Panel
                 title="Previous conditions"

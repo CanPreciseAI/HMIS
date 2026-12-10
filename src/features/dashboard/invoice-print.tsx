@@ -124,6 +124,7 @@ export function ReceptionInvoicePanel({ ctx }: { ctx: StaffContext }) {
                 facilityName: ctx.facilityName ?? ctx.tenantName ?? "Hospital",
                 number: selected.number,
                 patient: selected.patient,
+                demographics: selected.demographics,
                 issuedAt: selected.issuedAt,
                 status: selected.status,
                 items: selected.items,

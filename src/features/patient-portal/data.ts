@@ -7,6 +7,9 @@ type PatientRecord = {
   number: string;
   dateOfBirth: string;
   sex: string;
+  address: string | null;
+  ethnicity: string | null;
+  healthIdentifier: string | null;
   status: string;
 };
 
@@ -212,7 +215,9 @@ export async function loadPatientPortalData(
   ] = await Promise.all([
     supabase
       .from("patients")
-      .select("id, tenant_id, name, patient_number, date_of_birth, sex, status")
+      .select(
+        "id, tenant_id, name, patient_number, date_of_birth, sex, address, ethnicity, health_identifier, status",
+      )
       .in("id", patientIds),
     supabase.rpc("patient_appointments"),
     supabase
@@ -436,6 +441,9 @@ export async function loadPatientPortalData(
       number: row.patient_number,
       dateOfBirth: row.date_of_birth,
       sex: row.sex,
+      address: row.address,
+      ethnicity: row.ethnicity,
+      healthIdentifier: row.health_identifier,
       status: row.status,
     })),
     appointments: appointments.map((row) => ({

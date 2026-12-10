@@ -1,4 +1,6 @@
 import { formatDate } from "./data";
+import { PatientDemographicsBlock } from "./patient-demographics-block";
+import type { PatientDemographics } from "./patient-demographics";
 import { StatusPill } from "./ui";
 
 export type PrescriptionDocumentItem = {
@@ -16,6 +18,7 @@ export type PrescriptionDocumentData = {
   number?: string | null;
   patient: string;
   patientNumber?: string | null;
+  demographics?: PatientDemographics;
   prescribedAt: string | null;
   status?: string | null;
   prescriberName?: string | null;
@@ -87,22 +90,13 @@ export function PrescriptionDocument({
         </div>
       </header>
 
+      {prescription.demographics ? (
+        <PatientDemographicsBlock demographics={prescription.demographics} />
+      ) : null}
+
       <div className="flex flex-col justify-between gap-4 py-4 sm:flex-row">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Prescribed to
-          </p>
-          <p className="mt-1 text-sm font-semibold text-foreground">
-            {prescription.patient}
-          </p>
-          {prescription.patientNumber ? (
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {prescription.patientNumber}
-            </p>
-          ) : null}
-        </div>
         {prescription.status ? (
-          <div className="sm:text-right">
+          <div className="sm:ml-auto sm:text-right">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
               Status
             </p>

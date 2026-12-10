@@ -22,6 +22,10 @@ import {
   type LabReviewResult,
 } from "./lab-workflow-data";
 import { LabReportDocument } from "./lab-report-document";
+import {
+  buildPatientDemographics,
+  type PatientDemographics,
+} from "./patient-demographics";
 import { PdfViewer } from "./pdf-viewer";
 import { EmptyState, Panel, StatusPill } from "./ui";
 
@@ -386,6 +390,7 @@ type LabReportGroup = {
   orderId: string;
   patient: string;
   patientNumber: string;
+  demographics: PatientDemographics;
   orderedAt: string | null;
   rows: LabReviewResult[];
   allVerified: boolean;
@@ -404,6 +409,9 @@ function groupLabReports(results: LabReviewResult[]): LabReportGroup[] {
     orderId,
     patient: rows[0]?.patient ?? "Patient",
     patientNumber: rows[0]?.patientNumber ?? "No MRN",
+    demographics:
+      rows[0]?.demographics ??
+      buildPatientDemographics({ name: rows[0]?.patient ?? "Patient" }),
     orderedAt: rows[0]?.orderedAt ?? null,
     rows,
     allVerified: rows.every((row) => row.status === "verified"),
@@ -464,6 +472,7 @@ function LabReportGroup({
               facilityName: ctx.facilityName ?? ctx.tenantName ?? "Hospital",
               patient: group.patient,
               patientNumber: group.patientNumber,
+              demographics: group.demographics,
               orderedAt: group.orderedAt,
               resultedAt,
               verifiedAt,

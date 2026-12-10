@@ -876,15 +876,6 @@ export function MedicineCatalogManagement({
     return entry.status;
   }
 
-  // Low and out-of-stock medicines are replenished through a vendor order, so
-  // the catalog row opens the request form instead of adding stock by hand.
-  function medicineNeedsVendor(entry: MedicineCatalogEntry) {
-    if (entry.status !== "active") return false;
-    const stock = stockByMedicine.get(entry.id);
-    if (!stock?.isMapped) return false;
-    return stock.projectedAvailable <= LOW_STOCK_THRESHOLD;
-  }
-
   function resetForm() {
     setEditing(null);
     setForm({ medicine_code: "", name: "", strength: "", dosage_form: "" });
@@ -1079,7 +1070,7 @@ export function MedicineCatalogManagement({
               className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-64"
             >
               <option value="all">Select all — every section</option>
-              <option value="stock">Stock up — receive stock</option>
+              <option value="stock">Receive stock</option>
               <option value="requests">Medicine requests</option>
               <option value="catalog">Medicine catalog</option>
               <option value="lab">Laboratory catalog</option>
@@ -1261,37 +1252,15 @@ export function MedicineCatalogManagement({
                         loading={inventoryLoading}
                         error={Boolean(inventoryError)}
                       />
-                      {medicineNeedsVendor(entry) ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => requestFromVendor(entry.id)}
-                            title={`Request ${entry.name} from a medicine vendor`}
-                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            <Truck className="size-3.5" />
-                            Request from vendor
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openStockUp(entry)}
-                            title="Receive stock from another source, such as a transfer, donation or return"
-                            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-input px-2.5 text-xs font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            <Package className="size-3.5" />
-                            Receive stock
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => openStockUp(entry)}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          <Package className="size-3.5" />
-                          Add stock
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => requestFromVendor(entry.id)}
+                        title={`Order ${entry.name} from a medicine vendor`}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Truck className="size-3.5" />
+                        Stock up
+                      </button>
                       <button
                         type="button"
                         disabled={inventoryLoading}
@@ -1386,34 +1355,14 @@ export function MedicineCatalogManagement({
                         </td>
                         <td className="py-3 text-right">
                           <div className="inline-flex items-center gap-2">
-                            {medicineNeedsVendor(entry) ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => requestFromVendor(entry.id)}
-                                  title={`Request ${entry.name} from a medicine vendor`}
-                                  className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
-                                >
-                                  <Truck className="size-3.5" /> Request vendor
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openStockUp(entry)}
-                                  title="Receive stock from another source, such as a transfer, donation or return"
-                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-input px-2.5 text-xs font-medium text-foreground hover:bg-accent"
-                                >
-                                  <Package className="size-3.5" /> Receive
-                                </button>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => openStockUp(entry)}
-                                className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
-                              >
-                                <Package className="size-3.5" /> Stock up
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => requestFromVendor(entry.id)}
+                              title={`Order ${entry.name} from a medicine vendor`}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+                            >
+                              <Truck className="size-3.5" /> Stock up
+                            </button>
                             <button
                               type="button"
                               disabled={inventoryLoading}

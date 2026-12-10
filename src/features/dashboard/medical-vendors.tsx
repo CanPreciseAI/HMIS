@@ -30,6 +30,7 @@ import {
   formatDate,
   money,
   payVendorInvoice,
+  sendVendorInvoice,
   type StaffContext,
 } from "./data";
 import { EmptyState, Panel, StatCard, StatusPill } from "./ui";
@@ -91,6 +92,7 @@ type PurchaseOrder = {
   total: number;
   status: string;
   createdAt: string;
+  sentAt: string | null;
   items: PurchaseOrderItem[];
 };
 
@@ -105,6 +107,7 @@ type VendorInvoice = {
   gross: number;
   paid: number;
   status: string;
+  sentAt: string | null;
 };
 
 type VendorInventoryRow = {
@@ -183,7 +186,7 @@ async function loadVendorSnapshot(
     supabase
       .from("purchase_orders")
       .select(
-        "id, vendor_id, medicine_order_id, po_number, total_amount, status, created_at",
+        "id, vendor_id, medicine_order_id, po_number, total_amount, status, created_at, sent_at",
       )
       .eq("tenant_id", tenantId)
       .order("created_at", { ascending: false })
@@ -260,7 +263,7 @@ async function loadVendorSnapshot(
     const { data: invoices, error: invoiceError } = await supabase
       .from("vendor_invoices")
       .select(
-        "id, vendor_id, medicine_order_id, purchase_order_id, invoice_number, invoice_date, due_date, gross_amount, status",
+        "id, vendor_id, medicine_order_id, purchase_order_id, invoice_number, invoice_date, due_date, gross_amount, status, sent_at",
       )
       .in("vendor_id", vendorIds)
       .order("invoice_date", { ascending: false })
@@ -304,6 +307,7 @@ async function loadVendorSnapshot(
         gross: Number(invoice.gross_amount),
         paid: paidByInvoice.get(invoice.id) ?? 0,
         status: invoice.status,
+        sentAt: invoice.sent_at,
       });
     }
   }
@@ -441,6 +445,7 @@ async function loadVendorSnapshot(
       total: Number(row.total_amount),
       status: row.status,
       createdAt: row.created_at,
+      sentAt: row.sent_at,
       items: poItems.get(row.id) ?? [],
     })),
     invoices: invoiceRows,
@@ -467,6 +472,7 @@ export function MedicalVendorsPanel({
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [dispatchingId, setDispatchingId] = useState<string | null>(null);
   const [stockSaving, setStockSaving] = useState(false);
+  const [sendingInvoiceId, setSendingInvoiceId] = useState<string | null>(null);
   const [dispatchingOrder, setDispatchingOrder] =
     useState<MedicineOrder | null>(null);
   const [dispatchPrice, setDispatchPrice] = useState("");
@@ -700,6 +706,21 @@ export function MedicalVendorsPanel({
     }
   }
 
+  async function sendInvoice(order: MedicineOrder) {
+    setSendingInvoiceId(order.id);
+    try {
+      await sendVendorInvoice(order.id);
+      toast.success(`Invoice for ${order.medicine} sent to the hospital`);
+      refresh();
+    } catch (cause) {
+      toast.error(
+        cause instanceof Error ? cause.message : "Could not send the invoice.",
+      );
+    } finally {
+      setSendingInvoiceId(null);
+    }
+  }
+
   async function submitPayment() {
     if (!payingInvoice) return;
     setPaying(true);
@@ -774,6 +795,8 @@ export function MedicalVendorsPanel({
           dispatchingId={dispatchingId}
           stockSaving={stockSaving}
           onDispatch={openDispatch}
+          onSendInvoice={(order) => void sendInvoice(order)}
+          sendingInvoiceId={sendingInvoiceId}
           onSaveStock={(input) => void saveVendorStock(input)}
           onRefresh={refresh}
         />
@@ -1125,7 +1148,11 @@ export function MedicalVendorsPanel({
                     invoice.dueDate
                       ? `due ${formatDate(invoice.dueDate)}`
                       : "no due date"
-                  } · ${money(outstanding)} outstanding`,
+                  } · ${money(outstanding)} outstanding · ${
+                    invoice.sentAt
+                      ? `sent by supplier ${formatDate(invoice.sentAt)}`
+                      : "not sent by supplier yet"
+                  }`,
                   status: invoice.status,
                   action: (
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -1260,6 +1287,8 @@ function VendorFulfilmentDashboard({
   dispatchingId,
   stockSaving,
   onDispatch,
+  onSendInvoice,
+  sendingInvoiceId,
   onSaveStock,
   onRefresh,
 }: {
@@ -1272,8 +1301,10 @@ function VendorFulfilmentDashboard({
   inventory: VendorInventoryRow[];
   catalog: VendorCatalogEntry[];
   dispatchingId: string | null;
+  sendingInvoiceId: string | null;
   stockSaving: boolean;
   onDispatch: (order: MedicineOrder) => void;
+  onSendInvoice: (order: MedicineOrder) => void;
   onSaveStock: (input: {
     medicineId: string;
     quantity: number;
@@ -1469,6 +1500,37 @@ function VendorFulfilmentDashboard({
                       ) : null;
                     })()}
                     <StatusPill status={order.status} />
+                    {order.status !== "sent" &&
+                      (() => {
+                        const invoice = invoiceFor(order);
+                        if (invoice && !invoice.sentAt) {
+                          return (
+                            <button
+                              type="button"
+                              disabled={sendingInvoiceId !== null}
+                              onClick={() => onSendInvoice(order)}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                            >
+                              {sendingInvoiceId === order.id ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <Send className="size-3.5" />
+                              )}
+                              {sendingInvoiceId === order.id
+                                ? "Sending…"
+                                : "Send invoice"}
+                            </button>
+                          );
+                        }
+                        if (invoice?.sentAt) {
+                          return (
+                            <span className="text-[11px] text-muted-foreground">
+                              Invoice sent {formatDate(invoice.sentAt)}
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
                     {order.status === "sent" && (
                       <button
                         type="button"
